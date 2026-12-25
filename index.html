@@ -1582,9 +1582,35 @@ window.storage = {
   function nameCode(prefix, name){ return prefix+':'+String(name||'').trim(); }
   var UNASSIGNED_PREFIX = 'un';
 
+  /* English → Khmer village names. Add a line here for any name the app cannot match by itself,
+     e.g. 'English Name':'ឈ្មោះខ្មែរ' */
+  var VILLAGE_ALIAS_KH = {
+  };
+  var villageEnToKh = {}; // learned from roster records that carry both names
+  function hasKhmer(s){ return /[\u1780-\u17FF]/.test(s); }
+  function villageKey(s){ return String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
+  function rawVillageName(r){
+    return (r.VillageKh && String(r.VillageKh).trim()) || (r.CommunityName && String(r.CommunityName).trim()) || '';
+  }
+  function learnVillageNames(rcRaw){
+    var found={};
+    Object.keys(rcRaw).forEach(function(id){
+      var r=rcRaw[id]||{}, kh=String(r.VillageKh||'').trim();
+      if(!hasKhmer(kh)) return;
+      [r.CommunityName, r.VillageName, r.VillageEn, r.VillageNameEn].forEach(function(en){
+        var k=villageKey(en);
+        if(k) (found[k]=found[k]||{})[kh]=1;
+      });
+    });
+    villageEnToKh={};
+    // only use an English name that always points to the same Khmer village
+    Object.keys(found).forEach(function(k){ var n=Object.keys(found[k]); if(n.length===1) villageEnToKh[k]=n[0]; });
+    Object.keys(VILLAGE_ALIAS_KH).forEach(function(en){ villageEnToKh[villageKey(en)]=VILLAGE_ALIAS_KH[en]; });
+  }
   function normVillageName(r){
-    var v = (r.VillageKh && String(r.VillageKh).trim()) || (r.CommunityName && String(r.CommunityName).trim()) || '';
-    return v;
+    var v = rawVillageName(r);
+    if(!v || hasKhmer(v)) return v;
+    return villageEnToKh[villageKey(v)] || v;
   }
   function cvcNameForRecord(r, village, childId){
     // 1) Per-child override — set individually in Settings → "Assign CVC per
@@ -1628,6 +1654,7 @@ window.storage = {
     DB.villages=[]; DB.volunteers=[]; DB.children=[]; DB.communes=[];
 
     var villageSeen={}, volunteerSeen={};
+    learnVillageNames(rcRaw);
     Object.keys(rcRaw).forEach(function(childId){
       var r = rcRaw[childId] || {};
       var village = normVillageName(r);
@@ -1638,7 +1665,8 @@ window.storage = {
         var vObj = { code:vCode, name:village, communeCode:'none' };
         DB.villages.push(vObj); villageByCode[vCode]=vObj;
       }
-      var cvcName = cvcNameForRecord(r, village, childId);
+      // fall back to a CVC that was assigned under the old English village name
+      var cvcName = cvcNameForRecord(r, village, childId) || cvcNameForRecord(r, rawVillageName(r), childId);
       var volCode = cvcName ? nameCode('c', cvcName) : nameCode(UNASSIGNED_PREFIX, village);
       var volName = cvcName || UNASSIGNED_CVC_LABEL;
       if(!volunteerSeen[volCode]){
